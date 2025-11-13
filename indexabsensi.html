@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Absensi Karyawan - Sederhana</title>
+  <style>
+    :root{font-family:system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial;--gap:12px}
+    body{margin:20px;background:#f6f7fb;color:#111}
+    h1{font-size:20px;margin-bottom:6px}
+    .card{background:#fff;border-radius:10px;padding:16px;box-shadow:0 4px 14px rgba(20,20,40,.06);max-width:900px}
+    form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:var(--gap)}
+    label{display:block;font-size:13px;margin-bottom:6px}
+    input,select,button,textarea{width:100%;padding:8px;border:1px solid #d7dbe8;border-radius:8px;font-size:14px}
+    .row{display:flex;gap:var(--gap);align-items:center}
+    .actions{display:flex;gap:8px;align-items:center}
+    button{cursor:pointer;background:#0b63ff;color:#fff;border:none;padding:9px 12px;border-radius:8px}
+    button.ghost{background:#fff;color:#0b63ff;border:1px solid #cbd7ff}
+    table{width:100%;border-collapse:collapse;margin-top:14px}
+    th,td{padding:10px;border-bottom:1px solid #eef1fb;text-align:left;font-size:13px}
+    th{background:#fbfcff}
+    .muted{color:#667085;font-size:13px}
+    .small{font-size:12px}
+    .right{justify-self:end}
+    @media (max-width:640px){form{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Absensi Karyawan</h1>
+    <p class="muted small">Isi form lalu klik <strong>Simpan</strong>. Data tersimpan di browser (localStorage).</p>
+
+    <form id="attendanceForm" onsubmit="return false;">
+      <div>
+        <label for="empId">ID Karyawan</label>
+        <input id="empId" required placeholder="e.g. 12345" />
+      </div>
+
+      <div>
+        <label for="empName">Nama</label>
+        <input id="empName" required placeholder="Nama lengkap" />
+      </div>
+
+      <div>
+        <label for="actionType">Jenis</label>
+        <select id="actionType">
+          <option value="Masuk">Masuk</option>
+          <option value="Keluar">Keluar</option>
+          <option value="Izin">Izin</option>
+          <option value="Sakit">Sakit</option>
+        </select>
+      </div>
+
+      <div>
+        <label for="timeInput">Waktu (otomatis)</label>
+        <input id="timeInput" readonly />
+      </div>
+
+      <div style="grid-column:1 / -1">
+        <label for="note">Catatan (opsional)</label>
+        <input id="note" placeholder="Contoh: terlambat 10 menit / pulang lebih awal" />
+      </div>
+
+      <div style="grid-column:1 / -1; display:flex; gap:10px; margin-top:6px; align-items:center">
+        <div style="flex:1; display:flex; gap:8px">
+          <button id="saveBtn" type="button">Simpan</button>
+          <button id="quickTimeBtn" class="ghost" type="button">Ambil Waktu Sekarang</button>
+          <button id="clearBtn" class="ghost" type="button">Kosongkan Form</button>
+        </div>
+        <div style="display:flex; gap:8px">
+          <button id="exportBtn" type="button" class="ghost">Export CSV</button>
+          <button id="clearAllBtn" type="button" class="ghost">Hapus Semua Data</button>
+        </div>
+      </div>
+    </form>
+
+    <div id="message" class="muted small" style="margin-top:10px"></div>
+
+    <table id="attTable" aria-live="polite" style="margin-top:14px">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>ID</th>
+          <th>Nama</th>
+          <th>Jenis</th>
+          <th>Waktu</th>
+          <th>Catatan</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+  </div>
+
+  <script>
+    // Utilities
+    const $ = sel => document.querySelector(sel);
+    const empId = $('#empId'), empName = $('#empName'), actionType = $('#actionType');
+    const timeInput = $('#timeInput'), note = $('#note');
+    const saveBtn = $('#saveBtn'), quickTimeBtn = $('#quickTimeBtn'), clearBtn = $('#clearBtn');
+    const exportBtn = $('#exportBtn'), clearAllBtn = $('#clearAllBtn');
+    const message = $('#message'), tableBody = document.querySelector('#attTable tbody');
+
+    const STORAGE_KEY = 'attendance_records_v1';
+
+    function formatDateISOToReadable(iso) {
+      const d = new Date(iso);
+      // e.g. 2025-11-13 10:56:00
+      const pad = n => String(n).padStart(2,'0');
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function nowISO() {
+      return new Date().toISOString();
+    }
+
+    function loadRecords() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch(e) { return []; }
+    }
+
+    function saveRecords(arr) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(arr));
+    }
+
+    function showMessage(txt, timeout=2500) {
+      message.textContent = txt;
+      if (timeout) setTimeout(()=> message.textContent = '', timeout);
+    }
+
+    function renderTable() {
+      const rows = loadRecords();
+      tableBody.innerHTML = '';
+      if (!rows.length) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = '<td colspan="7" class="muted small">Belum ada data</td>';
+        tableBody.appendChild(tr);
+        return;
+      }
+      rows.forEach((r, i) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${i+1}</td>
+          <td>${escapeHtml(r.empId)}</td>
+          <td>${escapeHtml(r.empName)}</td>
+          <td>${escapeHtml(r.action)}</td>
+          <td>${formatDateISOToReadable(r.time)}</td>
+          <td>${escapeHtml(r.note||'')}</td>
+          <td><button class="ghost" data-index="${i}" onclick="deleteRow(event)">Hapus</button></td>
+        `;
+        tableBody.appendChild(tr);
+      });
+    }
+
+    function escapeHtml(s='') {
+      return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+    }
+
+    // Form actions
+    quickTimeBtn.addEventListener('click', () => {
+      timeInput.value = formatDateISOToReadable(nowISO());
+    });
+
+    clearBtn.addEventListener('click', () => {
+      empId.value = ''; empName.value = ''; note.value = ''; timeInput.value = '';
+      actionType.value = 'Masuk';
+    });
+
+    saveBtn.addEventListener('click', () => {
+      if (!empId.value.trim() || !empName.value.trim()) {
+        showMessage('ID dan Nama harus diisi.');
+        return;
+      }
+      const rec = {
+        empId: empId.value.trim(),
+        empName: empName.value.trim(),
+        action: actionType.value,
+        time: (new Date()).toISOString(),
+        note: note.value.trim()
+      };
+      const arr = loadRecords();
+      arr.push(rec);
+      saveRecords(arr);
+      renderTable();
+      showMessage('Tersimpan.');
+      // clear form partially
+      note.value = '';
+    });
+
+    // Export CSV
+    exportBtn.addEventListener('click', () => {
+      const rows = loadRecords();
+      if (!rows.length) { showMessage('Tidak ada data untuk diekspor.'); return; }
+      const header = ['No','ID','Nama','Jenis','Waktu','Catatan'];
+      const csv = [header.join(',')].concat(rows.map((r,i)=>[
+        i+1,
+        csvSafe(r.empId),
+        csvSafe(r.empName),
+        csvSafe(r.action),
+        csvSafe(formatDateISOToReadable(r.time)),
+        csvSafe(r.note||'')
+      ].join(','))).join('\n');
+      const blob = new Blob([csv], {type: 'text/csv;charset=utf-8;'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `absensi_${(new Date()).toISOString().slice(0,19).replace(/[:T]/g,'_')}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showMessage('CSV dibuat dan diunduh.');
+    });
+
+    function csvSafe(s='') {
+      if (s == null) s = '';
+      s = String(s);
+      // escape quotes and wrap in quotes if contains comma or newline
+      if (s.includes('"')) s = s.replaceAll('"','""');
+      if (s.includes(',') || s.includes('\n')) s = `"${s}"`;
+      return s;
+    }
+
+    // Delete single row
+    window.deleteRow = function(e) {
+      const idx = Number(e.target.dataset.index);
+      if (!Number.isFinite(idx)) return;
+      const arr = loadRecords();
+      if (!arr[idx]) return;
+      if (!confirm(`Hapus record ${arr[idx].empName} (${arr[idx].empId})?`)) return;
+      arr.splice(idx,1);
+      saveRecords(arr);
+      renderTable();
+      showMessage('Data dihapus.');
+    };
+
+    // Clear all
+    clearAllBtn.addEventListener('click', () => {
+      if (!confirm('Hapus SEMUA data absensi? Tindakan ini tidak bisa dibatalkan.')) return;
+      localStorage.removeItem(STORAGE_KEY);
+      renderTable();
+      showMessage('Semua data dihapus.');
+    });
+
+    // initialize UI
+    (function init() {
+      timeInput.value = formatDateISOToReadable(nowISO());
+      renderTable();
+    })();
+  </script>
+</body>
+</html>
